@@ -49,8 +49,10 @@
   <h1>魔潮幸存者</h1>
   <div class="tag">活下去 —— 攻击是自动的,走位是你的事</div>
   <div class="help">💻 键盘:WASD / 方向键移动,P 暂停,M 静音<br>📱 手机:按住屏幕任意位置拖动即移动</div>
+  <button class="btn primary" id="btnStartStory">剧情模式 · 讨伐魔君</button>
+  <button class="btn" id="btnStartSurvival">生存模式 · 无尽魔潮</button>
+  <div class="help" style="margin-top:12px">剧情:坚持 10 分钟引出魔君,击杀即胜利<br>生存:无尽魔潮,魔君每 4 分钟增援一波且一波比一波强,活多久算多久</div>
   <div class="best" id="bestLine"></div>
-  <button class="btn primary" id="btnStart">开 始</button>
 </div>
 
 <div id="levelup" class="overlay hidden">
@@ -134,9 +136,9 @@ const ETYPES={
 };
 
 /* ---------- 状态 ---------- */
-let G={state:'menu',time:0,kills:0,shake:0,win:false};
+let G={state:'menu',time:0,kills:0,shake:0,win:false,mode:'story'};
 let player=null,enemies=[],bullets=[],gems=[],hearts=[],parts=[],texts=[],fxs=[];
-let spawnT=1,eliteT=60,bossSpawned=false,bossRef=null,pendingLv=0;
+let spawnT=1,eliteT=60,bossSpawned=false,bossRef=null,pendingLv=0,bossWave=0,bossT=1e9;
 
 function newPlayer(){return{x:0,y:0,r:13,hp:100,maxhp:100,speed:170,level:1,xp:0,xpNext:xpNeed(1),iframe:0,regen:0,magnet:100,dmgMul:1,cdMul:1,spdMul:1,weapons:[{id:'bolt',lvl:1,t:0.4,ang:0}],passives:{}};}
 function xpNeed(l){return Math.round(7+(l-1)*5+(l-1)*(l-1));}
@@ -145,6 +147,15 @@ function spdMult(t){return 1+Math.min(0.5,t*0.0008);}
 function dmgMult(t){return 1+Math.min(1.5,t*0.002);}
 
 /* ---------- 敌人生成 ---------- */
+function spawnBoss(wave){
+  const d=ETYPES.boss;
+  const hp=d.hp*(1+0.6*(wave-1));
+  const rp=ringPoint();
+  const e={type:'boss',x:player.x+rp.ox,y:player.y+rp.oy,r:d.r,hp,maxhp:hp,
+    spd:d.spd*spdMult(G.time),dmg:d.dmg*dmgMult(G.time),xp:d.xp,c:d.c,flash:0,cds:{},dead:false,addT:5};
+  bossRef=e;enemies.push(e);
+  sfx.boom();G.shake=10;
+}
 function pickType(){
   const t=G.time,pool=[['ghoul',10]];
   if(t>90)pool.push(['wraith',4]);
@@ -189,7 +200,14 @@ function dmgEnemy(e,dmg){
     for(let i=0;i<5;i++)parts.push({x:e.x,y:e.y,vx:rand(-90,90),vy:rand(-90,90),ttl:rand(0.25,0.45),c:e.c,r:rand(2,4)});
     if(e.type==='elite'){hearts.push({x:e.x,y:e.y});sfx.boom();}
     else if(Math.random()<0.015)hearts.push({x:e.x,y:e.y});
-    if(e.type==='boss'){sfx.boom();G.shake=16;gameOver(true);}
+    if(e.type==='boss'){
+      sfx.boom();G.shake=16;
+      if(G.mode==='story')gameOver(true);
+      else{
+        player.hp=Math.min(player.maxhp,player.hp+player.maxhp*0.4);
+        texts.push({x:player.x,y:player.y-46,vy:-26,ttl:1.4,str:'魔君陨落!下一波更强',c:'#ffd23e'});
+      }
+    }
     else sfx.hit();
   }
 }
@@ -320,18 +338,20 @@ function checkLevel(){
 
 /* ---------- 结束与重开 ---------- */
 function fmt(t){const m=Math.floor(t/60),s=Math.floor(t%60);return m+':'+(s<10?'0':'')+s;}
-function loadBest(){try{return JSON.parse(localStorage.getItem('mocha_best')||'null');}catch(e){return null;}}
+function loadBest(mode){try{return JSON.parse(localStorage.getItem('mocha_best_'+(mode||G.mode))||'null');}catch(e){return null;}}
 function saveBest(){
   const b=loadBest();
   const better=!b||G.time>b.time||(G.time===b.time&&G.kills>b.kills);
-  if(better){try{localStorage.setItem('mocha_best',JSON.stringify({time:G.time,kills:G.kills,level:player.level,win:G.win}));}catch(e){}}
+  if(better){try{localStorage.setItem('mocha_best_'+G.mode,JSON.stringify({time:G.time,kills:G.kills,level:player.level,win:G.win}));}catch(e){}}
   return better;
 }
-function bestText(){
-  const b=loadBest();
-  return b?('最佳纪录:坚持 '+fmt(b.time)+' · 击杀 '+b.kills+' · Lv.'+b.level+(b.win?' · ⭐胜利':'')):'还没有纪录,来创造第一个吧';
+function bestText(mode){
+  const b=loadBest(mode);
+  return b?(fmt(b.time)+' · 击杀 '+b.kills+' · Lv.'+b.level+(b.win?' ⭐胜利':'')):'暂无纪录';
 }
-function bestLine(el){el.textContent=bestText();}
+function bestLine(el){
+  el.textContent='剧情最佳:'+bestText('story')+' 生存最佳:'+bestText('survival');
+}
 function gameOver(win){
   if(G.state==='over')return;
   G.state='over';G.win=win;
@@ -341,16 +361,17 @@ function gameOver(win){
   $('stKills').textContent=G.kills;
   $('stLevel').textContent=player.level;
   const rec=saveBest();
-  $('overBest').textContent=(rec?'🎉 新纪录!  ':'')+bestText();
+  $('overBest').textContent=(rec?'🎉 新纪录!  ':'')+(G.mode==='story'?'剧情模式':'生存模式')+'最佳:'+bestText();
   setTimeout(()=>$('over').classList.remove('hidden'),win?600:900);
   $('btnPause').classList.add('hidden');
 }
-function start(){
+function start(mode){
   initAudio();
-  G={state:'play',time:0,kills:0,shake:0,win:false};
+  G={state:'play',time:0,kills:0,shake:0,win:false,mode:mode||'story'};
   player=newPlayer();
   enemies=[];bullets=[];gems=[];hearts=[];parts=[];texts=[];fxs=[];
   spawnT=1.2;eliteT=60;bossSpawned=false;bossRef=null;pendingLv=0;
+  bossWave=0;bossT=G.mode==='survival'?300:1e9;
   $('menu').classList.add('hidden');$('over').classList.add('hidden');
   $('levelup').classList.add('hidden');$('pause').classList.add('hidden');
   $('btnPause').classList.remove('hidden');$('btnMute').classList.remove('hidden');
@@ -396,8 +417,9 @@ cv.addEventListener('pointerup',endJoy);
 cv.addEventListener('pointercancel',endJoy);
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&G.state==='play')togglePause();});
 
-$('btnStart').addEventListener('click',start);
-$('btnRetry').addEventListener('click',start);
+$('btnStartStory').addEventListener('click',()=>start('story'));
+$('btnStartSurvival').addEventListener('click',()=>start('survival'));
+$('btnRetry').addEventListener('click',()=>start(G.mode));
 $('btnMenu').addEventListener('click',()=>{sfx.click();toMenu();});
 $('btnResume').addEventListener('click',()=>{sfx.click();togglePause();});
 $('btnQuit').addEventListener('click',()=>{sfx.click();toMenu();});
@@ -425,7 +447,12 @@ function update(dt){
   if(spawnT<=0){spawnT=clamp(1.3-G.time*0.0014,0.3,1.3);spawnWave();}
   eliteT-=dt;
   if(eliteT<=0){eliteT=75;spawnEnemy('elite');}
-  if(!bossSpawned&&G.time>=600){bossSpawned=true;spawnEnemy('boss');}
+  if(G.mode==='story'){
+    if(!bossSpawned&&G.time>=600){bossSpawned=true;spawnBoss(1);}
+  }else{
+    bossT-=dt;
+    if(bossT<=0){bossT=240;spawnBoss(++bossWave);}
+  }
   // 敌人
   const desR2=Math.pow(Math.max(1200,Math.hypot(VW,VH)*1.15),2);
   for(const e of enemies){
@@ -630,6 +657,8 @@ function drawHUD(){
   // 时间
   ctx.font='bold 22px sans-serif';ctx.textAlign='center';ctx.fillStyle='#e8ecf7';
   ctx.fillText(fmt(G.time),VW/2,30);
+  ctx.font='11px sans-serif';ctx.fillStyle='#8b93ad';ctx.textAlign='left';
+  ctx.fillText(G.mode==='story'?'剧情模式':'生存模式',12,48);
   // 右侧信息
   ctx.font='12px sans-serif';ctx.textAlign='right';ctx.fillStyle='#8b93ad';
   ctx.fillText('Lv.'+player.level+' · 击杀 '+G.kills,VW-14,68);
@@ -659,8 +688,10 @@ bestLine($('bestLine'));
 /* 调试钩子(不影响游戏) */
 window.__dbg=()=>({state:G.state,time:G.time,kills:G.kills,level:player?player.level:0,hp:player?player.hp:0,enemies:enemies.length,weapons:player?player.weapons.map(w=>w.id+w.lvl).join(','):''});
 window.__dbg2=()=>({xp:player.xp,xpNext:player.xpNext,gems:gems.length,pendingLv,magnet:player.magnet,gemPos:gems.slice(0,5).map(g=>({v:g.v,d:Math.hypot(g.x-player.x,g.y-player.y).toFixed(0)}))});
+window.__dbg3=()=>({mode:G.mode,bossWave,bossHp:(bossRef&&!bossRef.dead)?Math.round(bossRef.hp):0,bossT:Math.round(bossT)});
 window.__threat=()=>{if(!player)return null;let tx=0,ty=0;for(const e of enemies){const dx=e.x-player.x,dy=e.y-player.y,d2=dx*dx+dy*dy;if(d2<90000){const d=Math.sqrt(d2)||1;tx+=dx/d/d*100;ty+=dy/d/d*100;}}return{tx,ty};};
-window.__forceBoss=()=>{bossSpawned=true;spawnEnemy('boss');};
+window.__forceBoss=(wave)=>{const w=wave||1;bossSpawned=true;spawnBoss(w);if(G.mode==='survival'){bossWave=w;bossT=240;}};
+window.__nukeBoss=()=>{if(bossRef&&!bossRef.dead)dmgEnemy(bossRef,bossRef.maxhp+100);};
 window.__start=start;
 })();
 </script>
