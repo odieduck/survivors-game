@@ -119,12 +119,18 @@ const WEAPONS={
     chains:l=>[0,2,3,4,5,7][l], dmg:l=>[0,14,19,25,33,44][l], cd:l=>[0,2.2,2.0,1.8,1.6,1.35][l]}
 };
 const PASSIVES={
-  power:{name:'力量',icon:'💪',desc:'全部伤害 +12%',max:4},
-  swift:{name:'迅捷',icon:'👟',desc:'移动速度 +7%',max:4},
-  haste:{name:'疾风',icon:'⏩',desc:'攻击冷却 -8%',max:4},
-  vigor:{name:'强躯',icon:'❤️',desc:'最大生命 +25,并立即回复 25',max:4},
-  magnet:{name:'磁场',icon:'🧲',desc:'灵石拾取范围 +40%',max:3},
-  regen:{name:'再生',icon:'🌿',desc:'每秒回复 +0.6 生命',max:3}
+  power:{name:'力量',icon:'💪',desc:'全部伤害 +12%',max:4,stat:l=>'+'+Math.round(12*l)+'% 全部伤害'},
+  swift:{name:'迅捷',icon:'👟',desc:'移动速度 +7%',max:4,stat:l=>'+'+Math.round(7*l)+'% 移速'},
+  haste:{name:'疾风',icon:'⏩',desc:'攻击间隔 -8%(灵弹/雷链/旋刃)',max:4,stat:l=>'攻击间隔 -'+Math.round((1-Math.pow(0.92,l))*100)+'%'},
+  vigor:{name:'强躯',icon:'❤️',desc:'最大生命 +25,并立即回复 25',max:4,stat:l=>'+'+(25*l)+' 最大生命'},
+  magnet:{name:'磁场',icon:'🧲',desc:'灵石拾取范围 +40%',max:3,stat:l=>'+'+Math.round((Math.pow(1.4,l)-1)*100)+'% 拾取范围'},
+  regen:{name:'再生',icon:'🌿',desc:'每秒回复 +0.6 生命',max:3,stat:l=>'+'+ (0.6*l).toFixed(1)+'/s 生命'}
+};
+const WINFO={
+  orbit:l=>'刃数 '+2+l+' · 伤害 '+(8+4*l)+' · 半径 '+(64+7*l),
+  bolt:l=>'弹数 '+Math.min(l,4)+' · 伤害 '+[0,16,21,27,35,46][l]+' · 冷却 '+[0,0.75,0.7,0.64,0.56,0.5][l]+'s',
+  aura:l=>'半径 '+[0,70,86,102,120,140][l]+' · 每秒伤害 '+[0,6,9,14,19,27][l],
+  chain:l=>'连锁 '+[0,2,3,4,5,7][l]+' · 伤害 '+[0,14,19,25,33,44][l]+' · 冷却 '+[0,2.2,2.0,1.8,1.6,1.35][l]+'s'
 };
 const ETYPES={
   ghoul:{name:'尸鬼',hp:10,spd:55,dmg:8,r:13,xp:1,c:'#7ec86f'},
@@ -140,7 +146,8 @@ let G={state:'menu',time:0,kills:0,shake:0,win:false,mode:'story'};
 let player=null,enemies=[],bullets=[],gems=[],hearts=[],parts=[],texts=[],fxs=[];
 let spawnT=1,eliteT=60,bossSpawned=false,bossRef=null,pendingLv=0,bossWave=0,bossT=1e9;
 
-function newPlayer(){return{x:0,y:0,r:13,hp:100,maxhp:100,speed:170,level:1,xp:0,xpNext:xpNeed(1),iframe:0,regen:0,magnet:100,dmgMul:1,cdMul:1,spdMul:1,weapons:[{id:'bolt',lvl:1,t:0.4,ang:0}],passives:{}};}
+function newPlayer(){return{x:0,y:0,r:13,hp:100,maxhp:100,speed:170,level:1,xp:0,xpNext:xpNeed(1),iframe:0,regen:0,magnet:100,dmgMul:1,cdMul:1,spdMul:1,adren:0,weapons:[{id:'bolt',lvl:1,t:0.4,ang:0}],passives:{}};}
+function recomputeStats(){const p=player.passives;player.dmgMul=1+0.12*(p.power||0);player.spdMul=1+0.07*(p.swift||0)+0.04*(player.adren||0);player.cdMul=Math.pow(0.92,(p.haste||0));player.magnet=100*Math.pow(1.4,(p.magnet||0));player.regen=0.6*(p.regen||0);}
 function xpNeed(l){return Math.round(7+(l-1)*5+(l-1)*(l-1));}
 function hpMult(t){return 1+t*0.008+Math.pow(t/60,2)*0.06;}
 function spdMult(t){return 1+Math.min(0.5,t*0.0008);}
@@ -190,10 +197,10 @@ function spawnWave(){
 }
 
 /* ---------- 伤害与击杀 ---------- */
-function dmgEnemy(e,dmg){
+function dmgEnemy(e,dmg,quiet){
   e.hp-=dmg*player.dmgMul;
   e.flash=0.08;
-  if(texts.length<80)texts.push({x:e.x+rand(-8,8),y:e.y-e.r,vy:-46,ttl:0.55,str:Math.round(dmg*player.dmgMul),c:'#ffd23e'});
+  if(!quiet&&texts.length<80)texts.push({x:e.x+rand(-8,8),y:e.y-e.r,vy:-46,ttl:0.55,str:Math.round(dmg*player.dmgMul),c:'#ffd23e'});
   if(e.hp<=0&&!e.dead){
     e.dead=true;G.kills++;
     gems.push({x:e.x,y:e.y,v:e.xp,t:rand(0,TAU)});
@@ -217,7 +224,7 @@ function updateWeapons(dt){
   for(const w of player.weapons){
     const def=WEAPONS[w.id],l=w.lvl;
     if(w.id==='orbit'){
-      w.ang+=2.8*dt;
+      w.ang+=2.8/player.cdMul*dt;
       const R=def.radius(l),br=11;
       for(let i=0;i<def.blades(l);i++){
         const a=w.ang+i*TAU/def.blades(l);
@@ -225,7 +232,7 @@ function updateWeapons(dt){
         for(const e of enemies){
           if(e.dead)continue;
           if(dist2(bx,by,e.x,e.y)<(br+e.r)*(br+e.r)&&!(e.cds.orbit>0)){
-            e.cds.orbit=0.45;dmgEnemy(e,def.dmg(l));
+            e.cds.orbit=0.45*player.cdMul;dmgEnemy(e,def.dmg(l));
           }
         }
       }
@@ -248,7 +255,11 @@ function updateWeapons(dt){
       const R=def.radius(l);
       for(const e of enemies){
         if(e.dead)continue;
-        if(dist2(e.x,e.y,player.x,player.y)<(R+e.r)*(R+e.r))dmgEnemy(e,def.dps(l)*dt);
+        if(dist2(e.x,e.y,player.x,player.y)<(R+e.r)*(R+e.r)){
+          dmgEnemy(e,def.dps(l)*dt,true);
+          e.dotT=(e.dotT||0)+dt;
+          if(e.dotT>=0.5){e.dotT-=0.5;if(texts.length<80)texts.push({x:e.x+rand(-8,8),y:e.y-e.r,vy:-46,ttl:0.55,str:Math.round(def.dps(l)*0.5*player.dmgMul),c:'#ffb84d'});}
+        }
       }
     }else if(w.id==='chain'){
       w.t-=dt;
@@ -279,17 +290,17 @@ function buildChoices(){
   const c=[];
   for(const w of player.weapons){
     const def=WEAPONS[w.id];
-    if(w.lvl<def.max)c.push({w:3,kind:'wup',id:w.id,icon:def.icon,nm:def.name,lv:'Lv.'+w.lvl+' → Lv.'+(w.lvl+1),ds:def.desc});
+    if(w.lvl<def.max)c.push({w:3,kind:'wup',id:w.id,icon:def.icon,nm:def.name,lv:'Lv.'+w.lvl+' → Lv.'+(w.lvl+1),ds:WINFO[w.id](w.lvl)+'  →  '+WINFO[w.id](w.lvl+1)});
   }
   if(player.weapons.length<4)for(const id in WEAPONS){
-    if(!player.weapons.find(w=>w.id===id))c.push({w:1.6,kind:'wnew',id,icon:WEAPONS[id].icon,nm:WEAPONS[id].name,lv:'新武器',ds:WEAPONS[id].desc,isNew:true});
+    if(!player.weapons.find(w=>w.id===id))c.push({w:1.6,kind:'wnew',id,icon:WEAPONS[id].icon,nm:WEAPONS[id].name,lv:'新武器',ds:WEAPONS[id].desc+' ('+WINFO[id](1)+')',isNew:true});
   }
   for(const id in PASSIVES){
     const p=PASSIVES[id],l=player.passives[id]||0;
-    if(l<p.max)c.push({w:2.4,kind:'pup',id,icon:p.icon,nm:p.name,lv:'Lv.'+l+' → Lv.'+(l+1),ds:p.desc});
+    if(l<p.max)c.push({w:2.4,kind:'pup',id,icon:p.icon,nm:p.name,lv:'Lv.'+l+' → Lv.'+(l+1),ds:l===0?'→ '+p.stat(l+1):p.stat(l)+'  →  '+p.stat(l+1)});
   }
-  c.push({w:1,kind:'heal',icon:'🍖',nm:'疗伤',lv:'',ds:'立即回复 40% 最大生命'});
-  c.push({w:0.8,kind:'adren',icon:'🫀',nm:'肾上腺素',lv:'',ds:'移动速度 +4%(可叠加)'});
+  if(player.hp<player.maxhp*0.9)c.push({w:1,kind:'heal',icon:'🍖',nm:'疗伤',lv:'',ds:'立即回复 40% 最大生命'});
+  c.push({w:0.8,kind:'adren',icon:'🫀',nm:'肾上腺素',lv:'',ds:'移动速度 +4%(可叠加,已叠 '+(player.adren||0)+' 层,当前 +'+Math.round(4*(player.adren||0))+'%)'});
   const out=[];
   for(let i=0;i<3&&c.length;i++){
     let sum=0;for(const x of c)sum+=x.w;
@@ -304,16 +315,11 @@ function applyChoice(ch){
   else if(ch.kind==='wnew'){player.weapons.push({id:ch.id,lvl:1,t:0.3,ang:0});}
   else if(ch.kind==='pup'){
     player.passives[ch.id]=(player.passives[ch.id]||0)+1;
-    const l=player.passives[ch.id];
-    if(ch.id==='power')player.dmgMul=1+0.12*l;
-    if(ch.id==='swift')player.spdMul=1+0.07*l;
-    if(ch.id==='haste')player.cdMul=Math.pow(0.92,l);
     if(ch.id==='vigor'){player.maxhp+=25;player.hp=Math.min(player.maxhp,player.hp+25);}
-    if(ch.id==='magnet')player.magnet=100*Math.pow(1.4,l);
-    if(ch.id==='regen')player.regen=0.6*l;
+    recomputeStats();
   }
   else if(ch.kind==='heal')player.hp=Math.min(player.maxhp,player.hp+player.maxhp*0.4);
-  else if(ch.kind==='adren')player.spdMul+=0.04;
+  else if(ch.kind==='adren'){player.adren=(player.adren||0)+1;recomputeStats();}
 }
 function openLevelUp(){
   G.state='levelup';
